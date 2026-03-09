@@ -2,9 +2,9 @@ import { getNodePath } from '../../figma/traversal/node-path';
 import type { FindingDraft, RuleEvaluator } from '../../figma';
 import { collectTextFamiliesAndSizes, getPageName, isNodeUnsafe } from '../../figma';
 
-export const textMixedFontFamily: RuleEvaluator = ({ root }) => {
+export const textMixedFontFamily: RuleEvaluator = ({ index }) => {
   const findings: FindingDraft[] = [];
-  const textNodes = root.findAll(n => n.type === 'TEXT') as TextNode[];
+  const textNodes = index.getTextNodes();
   for (const node of textNodes) {
     if (isNodeUnsafe(node)) continue;
     const { families } = collectTextFamiliesAndSizes(node);
@@ -20,9 +20,9 @@ export const textMixedFontFamily: RuleEvaluator = ({ root }) => {
   return findings;
 };
 
-export const textMixedColorOrDecoration: RuleEvaluator = ({ root }) => {
+export const textMixedColorOrDecoration: RuleEvaluator = ({ index }) => {
   const findings: FindingDraft[] = [];
-  const textNodes = root.findAll(n => n.type === 'TEXT') as TextNode[];
+  const textNodes = index.getTextNodes();
   for (const node of textNodes) {
     if (isNodeUnsafe(node)) continue;
     const hasMixedStyle = node.textStyleId === figma.mixed;

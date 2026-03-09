@@ -1,9 +1,11 @@
 import { isIgnorableVariableError, markNodeUnsafe, registerResetHook, safeAccess } from './safeAccess';
 
 const variableResolutionCache = new Map<string, Promise<boolean>>();
+const variableBindingsCache = new Map<string, Promise<Record<string, unknown> | null>>();
 
 registerResetHook(() => {
   variableResolutionCache.clear();
+  variableBindingsCache.clear();
 });
 
 async function resolveVariable(aliasId: string | null | undefined, owner?: BaseNode): Promise<boolean> {
@@ -134,19 +136,27 @@ async function extractEffectBindings(node: BaseNode, effects?: ReadonlyArray<Eff
 }
 
 export async function extractVariableBindings(node: BaseNode): Promise<Record<string, unknown> | null> {
-  const anyNode = node as any;
-  const result: Record<string, unknown> = {};
-  const nodeBindings = await safeAccess(node, 'node boundVariables', () => normalizeBoundVariables(anyNode.boundVariables, node));
-  if (nodeBindings) result.node = nodeBindings;
+  const cached = variableBindingsCache.get(node.id);
+  if (cached) return cached;
 
-  const fillBindings = await safeAccess(node, 'fills boundVariables', () => extractPaintBindings(node, anyNode.fills));
-  if (fillBindings) result.fills = fillBindings;
+  const pending = (async () => {
+    const anyNode = node as any;
+    const result: Record<string, unknown> = {};
+    const nodeBindings = await safeAccess(node, 'node boundVariables', () => normalizeBoundVariables(anyNode.boundVariables, node));
+    if (nodeBindings) result.node = nodeBindings;
 
-  const strokeBindings = await safeAccess(node, 'strokes boundVariables', () => extractPaintBindings(node, anyNode.strokes));
-  if (strokeBindings) result.strokes = strokeBindings;
+    const fillBindings = await safeAccess(node, 'fills boundVariables', () => extractPaintBindings(node, anyNode.fills));
+    if (fillBindings) result.fills = fillBindings;
 
-  const effectBindings = await safeAccess(node, 'effects boundVariables', () => extractEffectBindings(node, anyNode.effects));
-  if (effectBindings) result.effects = effectBindings;
+    const strokeBindings = await safeAccess(node, 'strokes boundVariables', () => extractPaintBindings(node, anyNode.strokes));
+    if (strokeBindings) result.strokes = strokeBindings;
 
-  return Object.keys(result).length ? result : null;
+    const effectBindings = await safeAccess(node, 'effects boundVariables', () => extractEffectBindings(node, anyNode.effects));
+    if (effectBindings) result.effects = effectBindings;
+
+    return Object.keys(result).length ? result : null;
+  })();
+
+  variableBindingsCache.set(node.id, pending);
+  return pending;
 }
