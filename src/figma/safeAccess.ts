@@ -1,10 +1,12 @@
 import type { Finding, LintConfig } from '../utils/types';
+import type { DocumentIndex } from '../lint/documentIndex';
 
 export type FindingDraft = Omit<Finding, 'id' | 'ruleId' | 'level' | 'severity'>;
 
 export type RuleContext = {
   root: DocumentNode;
   config: LintConfig;
+  index: DocumentIndex;
 };
 
 export type RuleEvaluator = (ctx: RuleContext) => Promise<FindingDraft[]> | FindingDraft[];

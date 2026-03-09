@@ -3,6 +3,7 @@ import { RULE_META } from '../rules'
 import { RULE_IMPLEMENTATIONS } from '../rules';
 import { resetUnsafeNodes } from '../rules';
 import { DEFAULT_LINT_CONFIG } from './config';
+import { createDocumentIndex } from './documentIndex';
 
 type RuleResolution = {
   enabled: boolean;
@@ -52,6 +53,7 @@ export async function runLint(root: DocumentNode, config?: LintConfig): Promise<
 
   const startedAt = Date.now();
   const normalizedConfig = normalizeConfig(config);
+  const index = createDocumentIndex(root);
   const findings: Finding[] = [];
   const failureRuleId = 'engine-rule-failure';
   const failureMeta = RULE_META.find((meta) => meta.id === failureRuleId);
@@ -66,7 +68,7 @@ export async function runLint(root: DocumentNode, config?: LintConfig): Promise<
 
     let drafts: Awaited<ReturnType<typeof evaluator>>;
     try {
-      drafts = await evaluator({ root, config: normalizedConfig });
+      drafts = await evaluator({ root, config: normalizedConfig, index });
     } catch (err) {
       const rawMessage =
         err instanceof Error && err.message ? err.message : String(err);
