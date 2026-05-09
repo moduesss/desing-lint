@@ -1,13 +1,12 @@
 import { getNodePath } from '../../figma/traversal/node-path';
 import type { FindingDraft, RuleEvaluator } from '../../figma';
-import { getPageName, isNodeUnsafe, resolveMainComponent } from '../../figma';
+import { getPageName, isNodeUnsafe } from '../../figma';
 
-export const instanceSizeOverride: RuleEvaluator = async ({ root }) => {
+export const instanceSizeOverride: RuleEvaluator = async ({ index }) => {
   const findings: FindingDraft[] = [];
-  const instances = root.findAll(n => n.type === 'INSTANCE') as InstanceNode[];
-  for (const node of instances) {
+  const scans = await index.getInstanceScans();
+  for (const { node, main } of scans) {
     if (isNodeUnsafe(node)) continue;
-    const main = await resolveMainComponent(node);
     if (!main) continue;
     if (node.width !== main.width || node.height !== main.height) {
       findings.push({
@@ -22,12 +21,11 @@ export const instanceSizeOverride: RuleEvaluator = async ({ root }) => {
   return findings;
 };
 
-export const instanceDetached: RuleEvaluator = async ({ root }) => {
+export const instanceDetached: RuleEvaluator = async ({ index }) => {
   const findings: FindingDraft[] = [];
-  const instances = root.findAll(n => n.type === 'INSTANCE') as InstanceNode[];
-  for (const node of instances) {
+  const scans = await index.getInstanceScans();
+  for (const { node, main } of scans) {
     if (isNodeUnsafe(node)) continue;
-    const main = await resolveMainComponent(node);
     if (main === null) {
       findings.push({
         message: 'Instance is detached from its master component.',

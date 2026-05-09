@@ -85,11 +85,29 @@ export type Totals = {
   infos: number;
 };
 
+export type RuleRunStatus = 'ok' | 'failed' | 'skipped';
+
+export type RuleProfile = {
+  ruleId: string;
+  status: RuleRunStatus;
+  durationMs: number;
+  findingsProduced: number;
+  skipReason?: 'disabled' | 'severity-off' | 'missing-implementation';
+  error?: string;
+};
+
+export type LintRunProfile = {
+  totalDurationMs: number;
+  pagesLoadDurationMs: number;
+  rules: RuleProfile[];
+};
+
 export type LintReport = {
   startedAt: number;
   finishedAt: number;
   totals: Totals;
   findings: Finding[];
+  profile?: LintRunProfile;
 };
 
 export type ScanStatus = 'idle' | 'scanning' | 'completed' | 'error';
@@ -101,6 +119,7 @@ export type PluginToUi =
   | { type: 'APPEND_LOG'; text: string };
 
 export type UiToPlugin =
-  | { type: 'RUN_SCAN' }
+  | { type: 'RUN_SCAN'; profile?: boolean }
+  | { type: 'SET_PROFILING'; enabled: boolean }
   | { type: 'HIGHLIGHT'; nodeId: string }
   | { type: 'EXPORT_JSON' };

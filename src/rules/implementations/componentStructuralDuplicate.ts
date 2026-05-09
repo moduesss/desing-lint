@@ -2,18 +2,17 @@ import { getNodePath } from '../../figma/traversal/node-path';
 import type { FindingDraft, RuleEvaluator } from '../../figma';
 import {
   areVariantsInSameSet,
-  buildComponentSignature,
   getComponentKey,
   getPageName,
   isNodeUnsafe,
 } from '../../figma';
 
-export const componentTrueDuplicate: RuleEvaluator = ({ root, config }) => {
+export const componentTrueDuplicate: RuleEvaluator = ({ config, index }) => {
   const findings: FindingDraft[] = [];
   const groups = config.designSystem?.semanticComponents;
   if (!groups) return findings;
 
-  const allComponents = root.findAll(n => n.type === 'COMPONENT') as ComponentNode[];
+  const allComponents = index.getComponentNodes();
   const byId = new Map<string, ComponentNode>();
   const byKey = new Map<string, ComponentNode>();
   for (const comp of allComponents) {
@@ -70,14 +69,14 @@ export const componentTrueDuplicate: RuleEvaluator = ({ root, config }) => {
   return findings;
 };
 
-export const componentStructuralDuplicate: RuleEvaluator = async ({ root }) => {
+export const componentStructuralDuplicate: RuleEvaluator = async ({ index }) => {
   const findings: FindingDraft[] = [];
-  const allComponents = root.findAll(n => n.type === 'COMPONENT') as ComponentNode[];
+  const allComponents = index.getComponentNodes();
   const groups = new Map<string, ComponentNode[]>();
 
   for (const comp of allComponents) {
     if (isNodeUnsafe(comp)) continue;
-    const signature = await buildComponentSignature(comp);
+    const signature = await index.getComponentStructuralSignature(comp);
     if (isNodeUnsafe(comp)) continue;
     const parent = comp.parent;
     // Use stable parent identity (component set id) to avoid collisions from identical names.

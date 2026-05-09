@@ -1,12 +1,26 @@
-import type { Finding, LintConfig, LintReport, RuleMeta, Severity, SeveritySetting, Totals } from '../utils/types';
+import type {
+  Finding,
+  LintConfig,
+  LintReport,
+  RuleMeta,
+  RuleProfile,
+  Severity,
+  SeveritySetting,
+  Totals,
+} from '../utils/types';
 import { RULE_META } from '../rules'
 import { RULE_IMPLEMENTATIONS } from '../rules';
 import { resetUnsafeNodes } from '../rules';
 import { DEFAULT_LINT_CONFIG } from './config';
+import { createDocumentIndex } from './documentIndex';
 
 type RuleResolution = {
   enabled: boolean;
   severity: SeveritySetting;
+};
+
+export type RunLintOptions = {
+  collectProfile?: boolean;
 };
 
 async function ensurePagesLoaded(): Promise<void> {
@@ -45,28 +59,69 @@ function toTotals(findings: Finding[]): Totals {
   return totals;
 }
 
-export async function runLint(root: DocumentNode, config?: LintConfig): Promise<LintReport> {
+export async function runLint(root: DocumentNode, config?: LintConfig, options?: RunLintOptions): Promise<LintReport> {
+  const collectProfile = !!options?.collectProfile;
+  const runStartedAt = collectProfile ? Date.now() : 0;
   resetUnsafeNodes();
 
+  const pagesLoadStartedAt = collectProfile ? Date.now() : 0;
   await ensurePagesLoaded();
+  const pagesLoadDurationMs = collectProfile ? Date.now() - pagesLoadStartedAt : 0;
 
   const startedAt = Date.now();
   const normalizedConfig = normalizeConfig(config);
+  const index = createDocumentIndex(root);
   const findings: Finding[] = [];
+  const ruleProfile: RuleProfile[] = [];
   const failureRuleId = 'engine-rule-failure';
   const failureMeta = RULE_META.find((meta) => meta.id === failureRuleId);
   const failureLevel = failureMeta?.level ?? 'structural';
 
   for (const rule of RULE_META) {
     const resolution = resolveRule(rule, normalizedConfig);
-    if (!resolution.enabled || resolution.severity === 'off') continue;
-
     const evaluator = RULE_IMPLEMENTATIONS[rule.id];
-    if (!evaluator) continue;
+    if (!resolution.enabled) {
+      if (collectProfile) {
+        ruleProfile.push({
+          ruleId: rule.id,
+          status: 'skipped',
+          durationMs: 0,
+          findingsProduced: 0,
+          skipReason: 'disabled',
+        });
+      }
+      continue;
+    }
+    if (resolution.severity === 'off') {
+      if (collectProfile) {
+        ruleProfile.push({
+          ruleId: rule.id,
+          status: 'skipped',
+          durationMs: 0,
+          findingsProduced: 0,
+          skipReason: 'severity-off',
+        });
+      }
+      continue;
+    }
+    if (!evaluator) {
+      if (collectProfile) {
+        ruleProfile.push({
+          ruleId: rule.id,
+          status: 'skipped',
+          durationMs: 0,
+          findingsProduced: 0,
+          skipReason: 'missing-implementation',
+        });
+      }
+      continue;
+    }
 
+    const findingsBeforeRule = findings.length;
+    const ruleStartedAt = collectProfile ? Date.now() : 0;
     let drafts: Awaited<ReturnType<typeof evaluator>>;
     try {
-      drafts = await evaluator({ root, config: normalizedConfig });
+      drafts = await evaluator({ root, config: normalizedConfig, index });
     } catch (err) {
       const rawMessage =
         err instanceof Error && err.message ? err.message : String(err);
@@ -83,6 +138,15 @@ export async function runLint(root: DocumentNode, config?: LintConfig): Promise<
         component: '(Scan)',
         items: [],
       });
+      if (collectProfile) {
+        ruleProfile.push({
+          ruleId: rule.id,
+          status: 'failed',
+          durationMs: Date.now() - ruleStartedAt,
+          findingsProduced: findings.length - findingsBeforeRule,
+          error: message,
+        });
+      }
       continue;
     }
     for (const draft of drafts) {
@@ -99,13 +163,29 @@ export async function runLint(root: DocumentNode, config?: LintConfig): Promise<
         items: draft.items,
       });
     }
+    if (collectProfile) {
+      ruleProfile.push({
+        ruleId: rule.id,
+        status: 'ok',
+        durationMs: Date.now() - ruleStartedAt,
+        findingsProduced: findings.length - findingsBeforeRule,
+      });
+    }
   }
 
   const finishedAt = Date.now();
-  return {
+  const report: LintReport = {
     startedAt,
     finishedAt,
     totals: toTotals(findings),
     findings,
   };
+  if (collectProfile) {
+    report.profile = {
+      totalDurationMs: Date.now() - runStartedAt,
+      pagesLoadDurationMs,
+      rules: ruleProfile,
+    };
+  }
+  return report;
 }

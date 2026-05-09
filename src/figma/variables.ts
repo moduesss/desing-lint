@@ -1,9 +1,11 @@
 import { isIgnorableVariableError, markNodeUnsafe, registerResetHook, safeAccess } from './safeAccess';
 
 const variableResolutionCache = new Map<string, Promise<boolean>>();
+const variableBindingsCache = new Map<string, Promise<Record<string, unknown> | null>>();
 
 registerResetHook(() => {
   variableResolutionCache.clear();
+  variableBindingsCache.clear();
 });
 
 async function resolveVariable(aliasId: string | null | undefined, owner?: BaseNode): Promise<boolean> {
@@ -60,6 +62,31 @@ export async function normalizeBoundVariables(
   return Object.keys(result).length ? result : null;
 }
 
+function hasOwnKeys(value: unknown): boolean {
+  return !!value && typeof value === 'object' && Object.keys(value as Record<string, unknown>).length > 0;
+}
+
+function paintCollectionHasBoundVariables(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  return value.some((paint) => hasOwnKeys((paint as Record<string, unknown>).boundVariables));
+}
+
+export function hasVariableBindingTargets(node: BaseNode): boolean {
+  const anyNode = node as unknown as Record<string, unknown>;
+  return 'boundVariables' in anyNode || 'fills' in anyNode || 'strokes' in anyNode || 'effects' in anyNode;
+}
+
+export function hasActualVariableBindingTargets(node: BaseNode): boolean {
+  const anyNode = node as unknown as Record<string, unknown>;
+  if (hasOwnKeys(anyNode.boundVariables)) return true;
+
+  return (
+    paintCollectionHasBoundVariables(anyNode.fills) ||
+    paintCollectionHasBoundVariables(anyNode.strokes) ||
+    paintCollectionHasBoundVariables(anyNode.effects)
+  );
+}
+
 export function extractStyleBindings(node: BaseNode): Record<string, string> | null {
   const anyNode = node as unknown as Record<string, unknown>;
   const result: Record<string, string> = {};
@@ -104,10 +131,13 @@ function stableStringify(value: unknown): string {
 }
 
 async function extractPaintBindings(node: BaseNode, paints?: ReadonlyArray<Paint> | typeof figma.mixed): Promise<string[] | null> {
-  if (!Array.isArray(paints)) return null;
+  if (!paintCollectionHasBoundVariables(paints)) return null;
+  const paintList = paints as ReadonlyArray<Paint>;
   const items: string[] = [];
-  for (const paint of paints) {
-    const bindings = await normalizeBoundVariables((paint as any).boundVariables, node);
+  for (const paint of paintList) {
+    const rawBindings = (paint as any).boundVariables as { [key: string]: VariableAlias } | undefined;
+    if (!rawBindings) continue;
+    const bindings = await normalizeBoundVariables(rawBindings, node);
     if (bindings) {
       const payload = await safeAccess(node, 'paint boundVariables', () => Promise.resolve(stableStringify({ type: paint.type, bindings })));
       if (payload) items.push(payload);
@@ -119,10 +149,13 @@ async function extractPaintBindings(node: BaseNode, paints?: ReadonlyArray<Paint
 }
 
 async function extractEffectBindings(node: BaseNode, effects?: ReadonlyArray<Effect> | typeof figma.mixed): Promise<string[] | null> {
-  if (!Array.isArray(effects)) return null;
+  if (!paintCollectionHasBoundVariables(effects)) return null;
+  const effectList = effects as ReadonlyArray<Effect>;
   const items: string[] = [];
-  for (const effect of effects) {
-    const bindings = await normalizeBoundVariables((effect as any).boundVariables, node);
+  for (const effect of effectList) {
+    const rawBindings = (effect as any).boundVariables as { [key: string]: VariableAlias } | undefined;
+    if (!rawBindings) continue;
+    const bindings = await normalizeBoundVariables(rawBindings, node);
     if (bindings) {
       const payload = await safeAccess(node, 'effect boundVariables', () => Promise.resolve(stableStringify({ type: effect.type, bindings })));
       if (payload) items.push(payload);
@@ -134,19 +167,38 @@ async function extractEffectBindings(node: BaseNode, effects?: ReadonlyArray<Eff
 }
 
 export async function extractVariableBindings(node: BaseNode): Promise<Record<string, unknown> | null> {
-  const anyNode = node as any;
-  const result: Record<string, unknown> = {};
-  const nodeBindings = await safeAccess(node, 'node boundVariables', () => normalizeBoundVariables(anyNode.boundVariables, node));
-  if (nodeBindings) result.node = nodeBindings;
+  if (!hasVariableBindingTargets(node)) return null;
+  const cached = variableBindingsCache.get(node.id);
+  if (cached) return cached;
 
-  const fillBindings = await safeAccess(node, 'fills boundVariables', () => extractPaintBindings(node, anyNode.fills));
-  if (fillBindings) result.fills = fillBindings;
+  const pending = (async () => {
+    const anyNode = node as unknown as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    const nodeBindings = hasOwnKeys(anyNode.boundVariables)
+      ? await safeAccess(node, 'node boundVariables', () =>
+          normalizeBoundVariables(anyNode.boundVariables as { [key: string]: VariableAlias }, node),
+        )
+      : null;
+    if (nodeBindings) result.node = nodeBindings;
 
-  const strokeBindings = await safeAccess(node, 'strokes boundVariables', () => extractPaintBindings(node, anyNode.strokes));
-  if (strokeBindings) result.strokes = strokeBindings;
+    const fillBindings = paintCollectionHasBoundVariables(anyNode.fills)
+      ? await safeAccess(node, 'fills boundVariables', () => extractPaintBindings(node, anyNode.fills as ReadonlyArray<Paint>))
+      : null;
+    if (fillBindings) result.fills = fillBindings;
 
-  const effectBindings = await safeAccess(node, 'effects boundVariables', () => extractEffectBindings(node, anyNode.effects));
-  if (effectBindings) result.effects = effectBindings;
+    const strokeBindings = paintCollectionHasBoundVariables(anyNode.strokes)
+      ? await safeAccess(node, 'strokes boundVariables', () => extractPaintBindings(node, anyNode.strokes as ReadonlyArray<Paint>))
+      : null;
+    if (strokeBindings) result.strokes = strokeBindings;
 
-  return Object.keys(result).length ? result : null;
+    const effectBindings = paintCollectionHasBoundVariables(anyNode.effects)
+      ? await safeAccess(node, 'effects boundVariables', () => extractEffectBindings(node, anyNode.effects as ReadonlyArray<Effect>))
+      : null;
+    if (effectBindings) result.effects = effectBindings;
+
+    return Object.keys(result).length ? result : null;
+  })();
+
+  variableBindingsCache.set(node.id, pending);
+  return pending;
 }
