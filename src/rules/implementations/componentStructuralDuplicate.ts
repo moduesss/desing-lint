@@ -2,7 +2,6 @@ import { getNodePath } from '../../figma/traversal/node-path';
 import type { FindingDraft, RuleEvaluator } from '../../figma';
 import {
   areVariantsInSameSet,
-  buildComponentSignature,
   getComponentKey,
   getPageName,
   isNodeUnsafe,
@@ -77,7 +76,7 @@ export const componentStructuralDuplicate: RuleEvaluator = async ({ index }) => 
 
   for (const comp of allComponents) {
     if (isNodeUnsafe(comp)) continue;
-    const signature = await buildComponentSignature(comp);
+    const signature = await index.getComponentStructuralSignature(comp);
     if (isNodeUnsafe(comp)) continue;
     const parent = comp.parent;
     // Use stable parent identity (component set id) to avoid collisions from identical names.

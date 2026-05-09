@@ -4,10 +4,9 @@ import { getPageName, isNodeUnsafe } from '../../figma';
 
 export const instanceSizeOverride: RuleEvaluator = async ({ index }) => {
   const findings: FindingDraft[] = [];
-  const instances = index.getInstanceNodes();
-  for (const node of instances) {
+  const scans = await index.getInstanceScans();
+  for (const { node, main } of scans) {
     if (isNodeUnsafe(node)) continue;
-    const main = await index.getMainComponentForInstance(node);
     if (!main) continue;
     if (node.width !== main.width || node.height !== main.height) {
       findings.push({
@@ -24,10 +23,9 @@ export const instanceSizeOverride: RuleEvaluator = async ({ index }) => {
 
 export const instanceDetached: RuleEvaluator = async ({ index }) => {
   const findings: FindingDraft[] = [];
-  const instances = index.getInstanceNodes();
-  for (const node of instances) {
+  const scans = await index.getInstanceScans();
+  for (const { node, main } of scans) {
     if (isNodeUnsafe(node)) continue;
-    const main = await index.getMainComponentForInstance(node);
     if (main === null) {
       findings.push({
         message: 'Instance is detached from its master component.',

@@ -1,3 +1,5 @@
+import { registerResetHook } from './safeAccess';
+
 export function getComponentKey(node: ComponentNode): string | null {
   const anyNode = node as ComponentNode & { key?: string };
   return typeof anyNode.key === 'string' ? anyNode.key : null;
@@ -22,13 +24,25 @@ export function areVariantsInSameSet(a: ComponentNode, b: ComponentNode): boolea
 }
 
 export async function resolveMainComponent(instance: InstanceNode): Promise<ComponentNode | null> {
-  if (typeof instance.getMainComponentAsync === 'function') {
-    return instance.getMainComponentAsync();
-  }
-  return instance.mainComponent;
+  // In dynamic-page mode sync mainComponent access can throw.
+  // Use async accessor only to keep behavior stable across runtime modes.
+  return instance.getMainComponentAsync();
 }
 
+const textFamiliesSizesCache = new Map<string, { families: string[]; sizes: number[] }>();
+
+registerResetHook(() => {
+  textFamiliesSizesCache.clear();
+});
+
 export function collectTextFamiliesAndSizes(node: TextNode): { families: Set<string>; sizes: Set<number> } {
+  const cached = textFamiliesSizesCache.get(node.id);
+  if (cached) {
+    return {
+      families: new Set(cached.families),
+      sizes: new Set(cached.sizes),
+    };
+  }
   const families = new Set<string>();
   const sizes = new Set<number>();
   const segments = node.getStyledTextSegments(['fontName', 'fontSize']);
@@ -40,5 +54,9 @@ export function collectTextFamiliesAndSizes(node: TextNode): { families: Set<str
     const size = (segment as any).fontSize as number | typeof figma.mixed;
     if (typeof size === 'number') sizes.add(size);
   }
+  textFamiliesSizesCache.set(node.id, {
+    families: [...families],
+    sizes: [...sizes],
+  });
   return { families, sizes };
 }

@@ -2,7 +2,7 @@ import uiHtml from '../dist/ui.html';
 import { runLint, RULE_META } from './lint'
 import { DEFAULT_LINT_CONFIG } from './lint/config';
 import { getNodePath } from './figma/traversal/node-path';
-import type { LintConfig, LintReport, PluginToUi, UiToPlugin } from './utils/types';
+import type { LintConfig, LintReport, LintRunProfile, PluginToUi, UiToPlugin } from './utils/types';
 
 figma.showUI(uiHtml, { width: 620, height: 760 });
 
@@ -34,13 +34,28 @@ figma.ui.onmessage = async (msg: UiToPlugin) => {
   }
 };
 
+function logProfile(profile: LintRunProfile) {
+  log(`[PROFILE] total=${profile.totalDurationMs}ms pagesLoad=${profile.pagesLoadDurationMs}ms`);
+  for (const item of profile.rules) {
+    const status = item.skipReason ? `${item.status}:${item.skipReason}` : item.status;
+    const errorSuffix = item.error ? ` error="${item.error}"` : '';
+    log(`[PROFILE] ${item.ruleId} status=${status} duration=${item.durationMs}ms findings=${item.findingsProduced}${errorSuffix}`);
+  }
+}
+
 async function runScan() {
+  const collectProfile = true;
   post({ type: 'STATUS', status: 'scanning' });
-  log('Lint started...');
+  log('Lint started... (profiling)');
   try {
-    const report = await lintDocument();
+    const report = await lintDocument(collectProfile);
     lastReport = report;
     log('Lint completed.', report.totals);
+    if (report.profile) {
+      logProfile(report.profile);
+    } else {
+      log('[PROFILE] profile is missing in report');
+    }
     post({ type: 'RESULTS', report, rules: RULE_META });
     post({ type: 'STATUS', status: 'completed' });
   } catch (err) {
@@ -50,8 +65,8 @@ async function runScan() {
   }
 }
 
-async function lintDocument(): Promise<LintReport> {
-  return runLint(figma.root, currentConfig);
+async function lintDocument(collectProfile = false): Promise<LintReport> {
+  return runLint(figma.root, currentConfig, { collectProfile });
 }
 
 async function highlightNode(nodeId: string) {

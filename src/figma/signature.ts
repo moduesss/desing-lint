@@ -1,6 +1,12 @@
 import { getComponentKey, resolveMainComponent } from './figmaUtils';
-import { isNodeUnsafe, safeAccess } from './safeAccess';
+import { isNodeUnsafe, registerResetHook, safeAccess } from './safeAccess';
 import { extractStyleBindings, extractVariableBindings, normalizeBoundVariables } from './variables';
+
+const componentPropertyDefinitionsCache = new Map<string, Promise<ComponentPropertyDefinitions | null>>();
+
+registerResetHook(() => {
+  componentPropertyDefinitionsCache.clear();
+});
 
 function stableStringify(value: unknown): string {
   if (value === null || value === undefined) return 'null';
@@ -148,14 +154,26 @@ async function serializeComponentPropertyDefinitions(
 }
 
 export async function getComponentPropertyDefinitionsFor(component: ComponentNode): Promise<ComponentPropertyDefinitions | null> {
+  const cached = componentPropertyDefinitionsCache.get(component.id);
+  if (cached) return cached;
+
   const parent = component.parent;
-  if (parent && parent.type === 'COMPONENT_SET') {
-    return safeAccess(component, 'componentSet.componentPropertyDefinitions', () => Promise.resolve(parent.componentPropertyDefinitions));
-  }
-  return safeAccess(component, 'component.componentPropertyDefinitions', () => Promise.resolve(component.componentPropertyDefinitions));
+  const pending =
+    parent && parent.type === 'COMPONENT_SET'
+      ? safeAccess(component, 'componentSet.componentPropertyDefinitions', () => Promise.resolve(parent.componentPropertyDefinitions))
+      : safeAccess(component, 'component.componentPropertyDefinitions', () => Promise.resolve(component.componentPropertyDefinitions));
+
+  componentPropertyDefinitionsCache.set(component.id, pending);
+  return pending;
 }
 
-async function buildNodeSignature(node: BaseNode): Promise<Record<string, unknown>> {
+export type SignatureResolvers = {
+  getVariableBindings?: (node: BaseNode) => Promise<Record<string, unknown> | null>;
+  getMainComponentForInstance?: (instance: InstanceNode) => Promise<ComponentNode | null>;
+  getComponentPropertyDefinitions?: (component: ComponentNode) => Promise<ComponentPropertyDefinitions | null>;
+};
+
+async function buildNodeSignature(node: BaseNode, resolvers?: SignatureResolvers): Promise<Record<string, unknown>> {
   if (isNodeUnsafe(node)) {
     return { type: node.type, unsafe: true };
   }
@@ -164,7 +182,7 @@ async function buildNodeSignature(node: BaseNode): Promise<Record<string, unknow
   const styles = extractStyleBindings(node);
   if (styles) signature.styles = styles;
 
-  const variables = await extractVariableBindings(node);
+  const variables = await (resolvers?.getVariableBindings ? resolvers.getVariableBindings(node) : extractVariableBindings(node));
   if (variables) signature.variables = variables;
 
   const autoLayout = extractAutoLayout(node);
@@ -177,7 +195,9 @@ async function buildNodeSignature(node: BaseNode): Promise<Record<string, unknow
   if (gridChild) signature.gridChild = gridChild;
 
   if (node.type === 'INSTANCE') {
-    const main = await resolveMainComponent(node as InstanceNode);
+    const main = await (resolvers?.getMainComponentForInstance
+      ? resolvers.getMainComponentForInstance(node as InstanceNode)
+      : resolveMainComponent(node as InstanceNode));
     signature.instanceMain = main ? (getComponentKey(main) || main.id) : null;
   }
 
@@ -185,7 +205,7 @@ async function buildNodeSignature(node: BaseNode): Promise<Record<string, unknow
     const children = (node as BaseNode & ChildrenMixin).children;
     const childSignatures: Array<Record<string, unknown>> = [];
     for (const child of children) {
-      childSignatures.push(await buildNodeSignature(child));
+      childSignatures.push(await buildNodeSignature(child, resolvers));
     }
     signature.children = childSignatures;
   }
@@ -193,11 +213,13 @@ async function buildNodeSignature(node: BaseNode): Promise<Record<string, unknow
   return signature;
 }
 
-export async function buildComponentSignature(component: ComponentNode): Promise<string> {
-  const defs = await getComponentPropertyDefinitionsFor(component);
+export async function buildComponentSignature(component: ComponentNode, resolvers?: SignatureResolvers): Promise<string> {
+  const defs = await (resolvers?.getComponentPropertyDefinitions
+    ? resolvers.getComponentPropertyDefinitions(component)
+    : getComponentPropertyDefinitionsFor(component));
   const definitions = defs ? await serializeComponentPropertyDefinitions(component, defs) : [];
   const variantProps = normalizeVariantProperties((component as any).variantProperties);
-  const tree = await buildNodeSignature(component);
+  const tree = await buildNodeSignature(component, resolvers);
   const signature: Record<string, unknown> = {
     componentProperties: definitions,
     tree,
